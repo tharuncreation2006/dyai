@@ -38,7 +38,18 @@ async def generate_chat(messages):
             )
 
             response.raise_for_status()
-            return response.json()
+
+            data = response.json()
+
+            # Extract the actual assistant text
+            answer = data.get("message", {}).get("content", "")
+
+            if not answer:
+                raise RuntimeError(
+                    "Ollama returned an empty chat response"
+                )
+
+            return answer.strip()
 
     except httpx.ConnectError as e:
         raise RuntimeError(
@@ -46,14 +57,15 @@ async def generate_chat(messages):
         )
 
     except httpx.TimeoutException as e:
-        raise RuntimeError("Ollama chat request timed out") from e
+        raise RuntimeError(
+            "Ollama chat request timed out"
+        ) from e
 
     except httpx.HTTPStatusError as e:
         raise RuntimeError(
             f"Ollama chat HTTP error {e.response.status_code}: "
             f"{e.response.text[:500]}"
         ) from e
-
 
 async def create_embeddings(texts):
     try:
