@@ -214,34 +214,127 @@ async def find_relevant_chunks(question, owner_id, limit=4, document_ids=None):
 
 
 
-def extractive_answer(question, relevant, max_sentences=3):
-    """Return selected source sentences, not model-generated or invented text."""
+def _split_sentences(text):
+    """Split extracted text into reasonably complete sentences."""
+    text = re.sub(r"\s+", " ", (text or "")).strip()
+    if not text:
+        return []
+    # Keep common abbreviations from splitting sentences unnecessarily.
+    text = re.sub(r"\b(Mr|Mrs|Ms|Dr|Prof|Inc|Ltd|e\.g|i\.e)\.", r"\1<ABBR>", text, flags=re.I)
+    parts = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9“‘])", text)
+    return [part.replace("<ABBR>", ".").strip(" \t\r\n•-") for part in parts if part.strip()]
+
+
+def _normalize_sentence(sentence):
+    sentence = re.sub(r"\s+", " ", sentence).strip()
+    if not sentence:
+        return ""
+    # Improve readability without changing the extracted meaning.
+    sentence = sentence[0].upper() + sentence[1:] if sentence[0].islower() else sentence
+    if sentence[-1] not in ".!?":
+        sentence += "."
+    return sentence
+
+
+
+def extractive_answer(question, relevant, max_sentences=5):
+    """Create a readable, source-grounded answer without an LLM.
+
+
+
+    Rank matching sentences, then include nearby sentences from the same source
+    chunk when they provide context. This remains extractive: it never invents
+    facts or connective explanations that are not present in the documents.
+    """
     if not relevant:
-        return "I couldn't find an answer to that question in the connected documents. Try using keywords from the document."
+        return ("I couldn't find information that answers this question in the " 
+                "connected documents. Try rephrasing the question using terms "
+                "that appear in your documents.")
+
+
 
     query_tokens = set(tokenize(question))
+    if not query_tokens:
+        return "Please ask a question using keywords from the connected documents."
+
+
+
     candidates = []
     seen = set()
     for chunk_rank, chunk in enumerate(relevant):
-        sentences = re.split(r"(?<=[.!?])\s+|\n+", chunk.get("text", ""))
-        for sentence in sentences:
-            sentence = sentence.strip(" \t\r\n•-")
-            if len(sentence) < 12:
+        sentences = _split_sentences(chunk.get("text", ""))
+        sentence_tokens = [set(tokenize(sentence)) for sentence in sentences]
+        for sentence_index, sentence in enumerate(sentences):
+            tokens = sentence_tokens[sentence_index]
+            overlap = query_tokens & tokens
+            if not overlap or len(sentence) < 15:
                 continue
-            sentence_key = sentence.lower()
-            if sentence_key in seen:
+            coverage = len(overlap) / max(len(query_tokens), 1)
+            # Favor direct term matches and coverage, lightly discount very long lines.
+            score = (len(overlap) * 2.0) + (coverage * 3.0) - (len(sentence) / 1800)
+            normalized = sentence.lower()
+            if normalized in seen:
                 continue
-            seen.add(sentence_key)
-            sentence_tokens = set(tokenize(sentence))
-            overlap = len(query_tokens & sentence_tokens)
-            if not overlap:
-                continue
-            coverage = overlap / max(1, len(query_tokens))
-            # Preserve exact source text; relevance and shorter clarity are tie-breakers.
-            score = (overlap * 1.0) + (coverage * 2.0) + (chunk_rank * -0.15) - (len(sentence) / 1200)
-            candidates.append((score, sentence))
+            seen.add(normalized)
+            candidates.append({
+                "score": score,
+                "chunk_rank": chunk_rank,
+                "sentence_index": sentence_index,
+                "sentence": sentence,
+                "sentences": sentences,
+                "sentence_tokens": sentence_tokens,
+            })
 
-    candidates.sort(key=lambda pair: pair[0], reverse=True)
     if not candidates:
-        return relevant[0].get("text", "").strip()[:900]
-    return " ".join(sentence for _, sentence in candidates[:max_sentences])
+        excerpt = relevant[0].get("text", "").strip()
+        if not excerpt:
+            return "I found a matching document, but it did not contain a readable text passage for this question."
+        excerpt = excerpt[:900].strip()
+        return "According to the connected document:\n" + _normalize_sentence(excerpt)
+
+
+
+    candidates.sort(key=lambda item: item["score"], reverse=True)
+    best = candidates[:min(3, max_sentences)]
+
+
+
+    # Include short surrounding sentences to preserve definitions, conditions,
+    # explanations, or follow-up details in the same source chunk.
+    selected_by_chunk = {}
+    for candidate in best:
+        chunk_rank = candidate["chunk_rank"]
+        selected_by_chunk.setdefault(chunk_rank, set()).add(candidate["sentence_index"])
+        sentences = candidate["sentences"]
+        idx = candidate["sentence_index"]
+        for neighbor_idx in (idx - 1, idx + 1):
+            if 0 <= neighbor_idx < len(sentences):
+                neighbor = sentences[neighbor_idx]
+                neighbor_tokens = candidate["sentence_tokens"][neighbor_idx]
+                # Neighbor context is included when substantial and not clearly unrelated.
+                if len(neighbor) >= 25 and (query_tokens & neighbor_tokens or len(neighbor_tokens) >= 5):
+                    selected_by_chunk[chunk_rank].add(neighbor_idx)
+
+    output_sentences = []
+    output_seen = set()
+    # Return in source order, grouping each chunk's context together.
+    for chunk_rank in sorted(selected_by_chunk):
+        chunk_candidates = [item for item in best if item["chunk_rank"] == chunk_rank]
+        if not chunk_candidates:
+            continue
+        source_sentences = chunk_candidates[0]["sentences"]
+        indices = sorted(selected_by_chunk[chunk_rank])
+        for index in indices:
+            if index >= len(source_sentences):
+                continue
+            sentence = _normalize_sentence(source_sentences[index])
+            key = sentence.lower()
+            if sentence and key not in output_seen:
+                output_seen.add(key)
+                output_sentences.append(sentence)
+
+    if not output_sentences:
+        output_sentences = [_normalize_sentence(best[0]["sentence"])]
+
+    output_sentences = output_sentences[:max_sentences]
+    return "According to the connected documents,\n\n" + " ".join(output_sentences)
