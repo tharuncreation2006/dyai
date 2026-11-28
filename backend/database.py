@@ -21,7 +21,10 @@ DATABASE_NAME = os.getenv(
 # MongoDB connection
 client = MongoClient(
     MONGODB_URI,
-    serverSelectionTimeoutMS=5000
+    serverSelectionTimeoutMS=30000,  # Wait up to 30 sec for database
+    connectTimeoutMS=30000,          # Connection timeout
+    socketTimeoutMS=60000,           # Read/write timeout
+    retryWrites=True
 )
 
 db = client[DATABASE_NAME]
