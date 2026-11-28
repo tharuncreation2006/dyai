@@ -1,4 +1,5 @@
 import os
+
 from fastapi import FastAPI, HTTPException
 from pymongo.errors import PyMongoError
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,9 +14,19 @@ from documents import router as documents_router
 
 app = FastAPI(title="Dynamic AI Chatbot Platform")
 
-# Configure CORS origins
-raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
-origins = [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
+# CORS configuration
+raw_origins = os.getenv(
+    "ALLOWED_ORIGINS",
+    "http://localhost:5173,"
+    "http://127.0.0.1:5173,"
+    "https://dyai-frontend.onrender.com"
+)
+
+origins = [
+    origin.strip().rstrip("/")
+    for origin in raw_origins.split(",")
+    if origin.strip()
+]
 
 app.add_middleware(
     CORSMiddleware,
@@ -26,6 +37,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Register routers
 app.include_router(auth_router)
 app.include_router(chat_router)
 app.include_router(chatbots_router)
