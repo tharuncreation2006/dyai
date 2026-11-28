@@ -8,8 +8,9 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-app = FastAPI()
+app = FastAPI(title="Ollama Gateway")
 
+# Local Ollama server
 OLLAMA_LOCAL_URL = os.getenv(
     "OLLAMA_LOCAL_URL",
     "http://127.0.0.1:11434"
@@ -23,14 +24,10 @@ if not GATEWAY_TOKEN:
 
 @app.get("/health")
 async def health():
-    return {"status": "ok"}
+    return {"status": "ok", "service": "ollama-gateway"}
 
 
-@app.post("/api/chat")
-async def chat(
-    payload: dict,
-    authorization: str = Header(default="")
-):
+def verify_token(authorization: str):
     expected = f"Bearer {GATEWAY_TOKEN}"
 
     if not secrets.compare_digest(authorization, expected):
@@ -39,15 +36,46 @@ async def chat(
             detail="Unauthorized"
         )
 
-    async with httpx.AsyncClient(timeout=180.0) as client:
-        response = await client.post(
-            f"{OLLAMA_LOCAL_URL}/api/chat",
-            json=payload
+
+async def forward_to_ollama(endpoint: str, payload: dict):
+    try:
+        async with httpx.AsyncClient(timeout=180.0) as client:
+            response = await client.post(
+                f"{OLLAMA_LOCAL_URL}/{endpoint}",
+                json=payload
+            )
+
+            if not response.is_success:
+                raise HTTPException(
+                    status_code=response.status_code,
+                    detail=response.text
+                )
+
+            return response.json()
+
+    except httpx.ConnectError:
+        raise HTTPException(
+            status_code=502,
+            detail="Gateway cannot connect to local Ollama"
         )
 
-    return response.json() if response.is_success else HTTPException(
-        status_code=response.status_code,
-        detail=response.text
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=504,
+            detail="Ollama request timed out"
+        )
+
+
+@app.post("/api/chat")
+async def chat(
+    payload: dict,
+    authorization: str = Header(default="")
+):
+    verify_token(authorization)
+
+    return await forward_to_ollama(
+        "api/chat",
+        payload
     )
 
 
@@ -56,21 +84,9 @@ async def embed(
     payload: dict,
     authorization: str = Header(default="")
 ):
-    expected = f"Bearer {GATEWAY_TOKEN}"
+    verify_token(authorization)
 
-    if not secrets.compare_digest(authorization, expected):
-        raise HTTPException(
-            status_code=401,
-            detail="Unauthorized"
-        )
-
-    async with httpx.AsyncClient(timeout=180.0) as client:
-        response = await client.post(
-            f"{OLLAMA_LOCAL_URL}/api/embed",
-            json=payload
-        )
-
-    return response.json() if response.is_success else HTTPException(
-        status_code=response.status_code,
-        detail=response.text
+    return await forward_to_ollama(
+        "api/embed",
+        payload
     )

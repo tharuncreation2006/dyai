@@ -1,276 +1,247 @@
+"""Model-free document retrieval and extractive answering for the chatbot.
 
+This service uses only Python text processing (BM25-style keyword retrieval).
+It does not call Ollama, OpenAI, Gemini, embeddings, or any external AI API.
+"""
 import io
-import re
 import math
+import re
+from collections import Counter
 from datetime import datetime, timezone
 
-from fastapi import UploadFile, HTTPException
+from fastapi import HTTPException, UploadFile
 from pypdf import PdfReader
 from docx import Document
 
-from database import db
-from ollama_service import create_embeddings
 
-# MongoDB collections
+from database import db
+
 documents = db["documents"]
 chunks_collection = db["document_chunks"]
 
-
-# Configuration
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
-CHUNK_SIZE = 800
-CHUNK_OVERLAP = 120
+MAX_FILE_SIZE = 10 * 1024 * 1024
+CHUNK_SIZE = 900
+CHUNK_OVERLAP = 140
 MAX_CHUNKS = 500
 
+STOPWORDS = {
+    "a", "an", "the", "is", "are", "was", "were", "be", "been", "being",
+    "do", "does", "did", "to", "of", "in", "on", "at", "for", "from",
+    "with", "by", "and", "or", "but", "if", "then", "than", "as", "it",
+    "its", "this", "that", "these", "those", "i", "you", "we", "they",
+    "he", "she", "what", "which", "who", "whom", "where", "when", "why",
+    "how", "can", "could", "would", "should", "will", "shall", "may",
+    "might", "must", "have", "has", "had", "my", "your", "our", "their",
+    "about", "into", "through", "please", "tell", "explain", "give", "show",
+    "me", "us", "them", "there", "here", "any", "all", "some", "more",
+}
 
-# Split text into smaller overlapping chunks
-def split_text(text):
-    text = re.sub(r"\s+", " ", text).strip()
 
+
+def tokenize(text: str):
+    """Normalize words, including simple hyphen/underscore-separated terms."""
+    return [
+        token for token in re.findall(r"[a-z0-9]+", (text or "").lower())
+        if token not in STOPWORDS and len(token) > 1
+    ]
+
+
+def split_text(text: str):
+    """Split text into overlapping chunks, preferring paragraph/sentence boundaries."""
+    text = re.sub(r"\s+", " ", (text or "")).strip()
     if not text:
         return []
 
     chunks = []
     start = 0
-
-    while start < len(text):
-        end = min(start + CHUNK_SIZE, len(text))
-        chunks.append(text[start:end])
-
-        if end == len(text):
+    length = len(text)
+    while start < length:
+        hard_end = min(start + CHUNK_SIZE, length)
+        end = hard_end
+        if hard_end < length:
+            # Prefer a nearby sentence or whitespace boundary without creating tiny chunks.
+            boundary = max(text.rfind(". ", start + CHUNK_SIZE // 2, hard_end),
+                         text.rfind("; ", start + CHUNK_SIZE // 2, hard_end),
+                         text.rfind(", ", start + CHUNK_SIZE // 2, hard_end))
+            if boundary > start:
+                end = boundary + 1
+        piece = text[start:end].strip()
+        if piece:
+            chunks.append(piece)
+        if end >= length:
             break
-
-        start = end - CHUNK_OVERLAP
-
+        start = max(start + 1, end - CHUNK_OVERLAP)
     return chunks
 
 
-# Extract text from supported file formats
-def extract_text(filename, content):
-    name = filename.lower()
 
+def extract_text(filename: str, content: bytes):
+    filename_lower = (filename or "").lower()
     try:
-        if name.endswith(".txt"):
-            return content.decode("utf-8-sig")
-
-        elif name.endswith(".pdf"):
-            reader = PdfReader(io.BytesIO(content))
-            return "\n".join(
-                page.extract_text() or ""
-                for page in reader.pages
-            )
-
-        elif name.endswith(".docx"):
+        if filename_lower.endswith(".txt"):
+            return content.decode("utf-8-sig", errors="replace")
+        if filename_lower.endswith(".pdf"):
+            pdf = PdfReader(io.BytesIO(content))
+            return "\n".join(page.extract_text() or "" for page in pdf.pages)
+        if filename_lower.endswith(".docx"):
             doc = Document(io.BytesIO(content))
-            return "\n".join(
-                paragraph.text
-                for paragraph in doc.paragraphs
-            )
-
+            return "\n".join(paragraph.text for paragraph in doc.paragraphs)
     except Exception as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Could not read document: {str(exc)}"
-        )
-
-    raise HTTPException(
-        status_code=400,
-        detail="Only PDF, DOCX and TXT files are supported."
-    )
+        raise HTTPException(status_code=400, detail=f"Could not read document: {exc}")
+    raise HTTPException(status_code=400, detail="Only PDF, DOCX, and TXT files are supported.")
 
 
-# Upload document and generate embeddings
+
+def _bm25_scores(query_tokens, chunks):
+    """Calculate BM25-style lexical relevance across the filtered chunk corpus."""
+    if not query_tokens or not chunks:
+        return []
+    token_lists = [tokenize(chunk.get("text", "")) for chunk in chunks]
+    lengths = [len(tokens) for tokens in token_lists]
+    avg_length = (sum(lengths) / len(lengths)) if lengths else 0.0
+    doc_count = len(chunks)
+    document_frequency = Counter()
+    term_counts = []
+    for tokens in token_lists:
+        counts = Counter(tokens)
+        term_counts.append(counts)
+        document_frequency.update(set(counts))
+
+    k1, b = 1.5, 0.75
+    scored = []
+    query_unique = set(query_tokens)
+    for index, chunk in enumerate(chunks):
+        counts = term_counts[index]
+        doc_len = lengths[index]
+        score = 0.0
+        for term in query_unique:
+            tf = counts.get(term, 0)
+            if not tf:
+                continue
+            df = document_frequency[term]
+            idf = math.log(1 + (doc_count - df + 0.5) / (df + 0.5))
+            denom = tf + k1 * (1 - b + b * (doc_len / avg_length if avg_length else 0))
+            score += idf * (tf * (k1 + 1) / denom)
+        raw_text = chunk.get("text", "").lower()
+        phrase = " ".join(query_tokens)
+        if phrase and phrase in raw_text:
+            score += 1.5
+        filename_tokens = set(tokenize(chunk.get("filename", "")))
+        score += 0.15 * len(query_unique & filename_tokens)
+        if score > 0:
+            scored.append((score, chunk))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return scored
+
+
+
 async def upload_document(file: UploadFile, owner_id: str):
-
     filename = file.filename or "document.txt"
-
-    # Read at most 10 MB + 1 byte to detect oversized files
     content = await file.read(MAX_FILE_SIZE + 1)
-
     if not content:
-        raise HTTPException(
-            status_code=400,
-            detail="The file is empty."
-        )
-
+        raise HTTPException(status_code=400, detail="The file is empty.")
     if len(content) > MAX_FILE_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail="Maximum file size is 10 MB."
-        )
+        raise HTTPException(status_code=413, detail="Maximum file size is 10 MB.")
 
-    # Extract text
+
     text = extract_text(filename, content)
-
-    # Split extracted text
     chunks = split_text(text)
-
     if not chunks:
-        raise HTTPException(
-            status_code=400,
-            detail="No readable text found in the document."
-        )
-
+        raise HTTPException(status_code=400, detail="No readable text found in the document.")
     if len(chunks) > MAX_CHUNKS:
-        raise HTTPException(
-            status_code=400,
-            detail="This document creates too many chunks. Use a smaller file."
-        )
+        raise HTTPException(status_code=400, detail="This document creates too many chunks. Use a smaller file.")
 
-    # Generate embeddings using Ollama
-    try:
-        embeddings = await create_embeddings(chunks)
 
-        if len(embeddings) != len(chunks):
-            raise ValueError(
-                "Embedding count does not match chunk count."
-            )
-
-        if not embeddings or not all(embeddings):
-            raise ValueError(
-                "Empty embeddings returned by Ollama."
-            )
-
-        dimensions = len(embeddings[0])
-
-        if dimensions == 0:
-            raise ValueError("Embedding dimensions are empty.")
-
-        if any(len(embedding) != dimensions for embedding in embeddings):
-            raise ValueError(
-                "Embedding dimensions do not match."
-            )
-
-    except Exception as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Embedding generation failed: {str(exc)}"
-        )
-
-    # Save document information
     now = datetime.now(timezone.utc)
-
+    document_id = None
     try:
         result = documents.insert_one({
             "owner_id": owner_id,
             "filename": filename,
             "chunk_count": len(chunks),
-            "created_at": now
+            "created_at": now,
         })
-
         document_id = str(result.inserted_id)
-
-        # Save chunks and embeddings
-        chunk_records = [
+        records = [
             {
                 "owner_id": owner_id,
                 "document_id": document_id,
                 "filename": filename,
                 "text": chunk,
-                "embedding": embedding
+                "keywords": tokenize(chunk),
             }
-            for chunk, embedding in zip(chunks, embeddings)
+            for chunk in chunks
         ]
-
-        chunks_collection.insert_many(chunk_records)
-
+        chunks_collection.insert_many(records)
     except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Could not save document to database: {str(exc)}"
-        )
-
-    return {
-        "document_id": document_id,
-        "filename": filename,
-        "chunk_count": len(chunks)
-    }
+        # Roll back the document record if chunk insertion failed.
+        if document_id:
+            try:
+                documents.delete_one({"_id": result.inserted_id, "owner_id": owner_id})
+                chunks_collection.delete_many({"document_id": document_id, "owner_id": owner_id})
+            except Exception:
+                pass
+        raise HTTPException(status_code=500, detail=f"Could not save document to database: {exc}")
 
 
-# Calculate cosine similarity between embeddings
-def cosine_similarity(a, b):
-
-    if not a or not b or len(a) != len(b):
-        return 0.0
-
-    dot = sum(x * y for x, y in zip(a, b))
-
-    norm_a = math.sqrt(
-        sum(x * x for x in a)
-    )
-
-    norm_b = math.sqrt(
-        sum(y * y for y in b)
-    )
-
-    if norm_a == 0 or norm_b == 0:
-        return 0.0
-
-    return dot / (norm_a * norm_b)
+    return {"document_id": document_id, "filename": filename, "chunk_count": len(chunks)}
 
 
-# Find the most relevant document chunks
-async def find_relevant_chunks(
-    question,
-    owner_id,
-    limit=4,
-    document_ids=None
-):
 
-    if not question or not question.strip():
+async def find_relevant_chunks(question, owner_id, limit=4, document_ids=None):
+    if not question or not question.strip() or (document_ids is not None and not document_ids):
+        return []
+    query_tokens = tokenize(question)
+    if not query_tokens:
         return []
 
-    if document_ids is not None and not document_ids:
-        return []
-
-    # Generate embedding for the user's question
-    try:
-        query_embeddings = await create_embeddings([question])
-
-        if not query_embeddings or not query_embeddings[0]:
-            raise ValueError("No query embedding returned.")
-
-        query_embedding = query_embeddings[0]
-
-    except Exception as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Query embedding generation failed: {str(exc)}"
-        )
-
-    # Search only documents belonging to this user
-    search_filter = {
-        "owner_id": owner_id
-    }
-
+    search_filter = {"owner_id": owner_id}
     if document_ids is not None:
-        search_filter["document_id"] = {
-            "$in": document_ids
+        search_filter["document_id"] = {"$in": document_ids}
+
+    # Retrieve owner-scoped chunks only; old embedding fields are ignored.
+    corpus = list(chunks_collection.find(search_filter, {"text": 1, "filename": 1, "document_id": 1}))
+    scored = _bm25_scores(query_tokens, corpus)
+    return [
+        {
+            "document_id": chunk.get("document_id"),
+            "filename": chunk.get("filename", "Document"),
+            "text": chunk.get("text", ""),
+            "score": round(score, 5),
         }
+        for score, chunk in scored[:max(1, min(limit, 10))]
+    ]
 
-    cursor = chunks_collection.find(search_filter)
 
-    scored = []
 
-    for item in cursor:
+def extractive_answer(question, relevant, max_sentences=3):
+    """Return selected source sentences, not model-generated or invented text."""
+    if not relevant:
+        return "I couldn't find an answer to that question in the connected documents. Try using keywords from the document."
 
-        score = cosine_similarity(
-            query_embedding,
-            item.get("embedding", [])
-        )
+    query_tokens = set(tokenize(question))
+    candidates = []
+    seen = set()
+    for chunk_rank, chunk in enumerate(relevant):
+        sentences = re.split(r"(?<=[.!?])\s+|\n+", chunk.get("text", ""))
+        for sentence in sentences:
+            sentence = sentence.strip(" \t\r\n•-")
+            if len(sentence) < 12:
+                continue
+            sentence_key = sentence.lower()
+            if sentence_key in seen:
+                continue
+            seen.add(sentence_key)
+            sentence_tokens = set(tokenize(sentence))
+            overlap = len(query_tokens & sentence_tokens)
+            if not overlap:
+                continue
+            coverage = overlap / max(1, len(query_tokens))
+            # Preserve exact source text; relevance and shorter clarity are tie-breakers.
+            score = (overlap * 1.0) + (coverage * 2.0) + (chunk_rank * -0.15) - (len(sentence) / 1200)
+            candidates.append((score, sentence))
 
-        if score > 0:
-            scored.append({
-                "document_id": item["document_id"],
-                "filename": item["filename"],
-                "text": item["text"],
-                "score": score
-            })
-
-    # Sort by highest similarity
-    scored.sort(
-        key=lambda item: item["score"],
-        reverse=True
-    )
-
-    return scored[:max(1, limit)]
+    candidates.sort(key=lambda pair: pair[0], reverse=True)
+    if not candidates:
+        return relevant[0].get("text", "").strip()[:900]
+    return " ".join(sentence for _, sentence in candidates[:max_sentences])
