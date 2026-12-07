@@ -5,6 +5,7 @@ import Analytics from "./pages/analytics";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Dashboard from "./pages/Dashboard";
+import Home from "./pages/Home";
 import Chatbots from "./pages/Chatbots";
 import KnowledgeBase from "./pages/KnowledgeBase";
 import Chat from "./pages/Chat";
@@ -37,6 +38,7 @@ function App() {
 
       <Route element={<ProtectedRoute />}>
         <Route element={<ProtectedLayout />}>
+          <Route path="/home" element={<Home />} />
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/chatbots" element={<Chatbots />} />
           <Route path="/knowledge" element={<KnowledgeBase />} />

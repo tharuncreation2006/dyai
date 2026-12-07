@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -6,11 +5,12 @@ import {
   MessageSquare,
   FileText,
   Plus,
-  Activity
+  Activity,
+  ArrowRight
 } from "lucide-react";
 import api from "../services/api";
 import "./Dashboard.css";
-import PlatformIntro from "../components/PlatformIntro";
+import { BotAvatar, RobotHeroIllustration } from "../components/BotAvatar";
 
 function Dashboard() {
   const navigate = useNavigate();
@@ -82,42 +82,48 @@ function Dashboard() {
           </div>
 
           <div className="profile">
-            <div className="avatar">AI</div>
+            <div className="avatar">
+              <BotAvatar size={34} />
+            </div>
             <span>Workspace</span>
           </div>
         </header>
 
         {/* Welcome */}
         <section className="welcome">
-          <div>
+          <div className="welcome-copy">
             <h1>Welcome back! 👋</h1>
             <p>Manage your AI chatbots and knowledge sources.</p>
+
+            <button
+              className="create-button"
+              onClick={() => navigate("/chatbots")}
+            >
+              <Plus size={18} />
+              Create Chatbot
+              <ArrowRight size={16} />
+            </button>
           </div>
 
-          <button
-            className="create-button"
-            onClick={() => navigate("/chatbots")}
-          >
-            <Plus size={19} />
-            Create Chatbot
-          </button>
+          <div className="welcome-visual" aria-hidden="true">
+            <div className="welcome-speech">
+              Let&apos;s build something amazing!
+            </div>
+            <RobotHeroIllustration className="welcome-robot" />
+          </div>
         </section>
-
-        <div className="dashboard-content">
-          <PlatformIntro />
-
-          {/* Keep your existing dashboard sections below */}
-          {/* Statistics */}
-          {/* Chatbot cards */}
-          {/* Recent conversations */}
-        </div>
 
         {/* Statistics */}
         <section className="stats-grid">
 
           <div className="stat-card">
-            <div className="stat-icon cyan">
-              <Bot />
+            <div className="stat-card-top">
+              <div className="stat-icon purple">
+                <Bot size={20} />
+              </div>
+              <svg className="stat-sparkline" viewBox="0 0 80 28" fill="none">
+                <path d="M2 22C14 22 18 10 30 14C42 18 48 6 60 10C68 12 73 4 78 3" stroke="#8b5cf6" strokeWidth="2.5" strokeLinecap="round" />
+              </svg>
             </div>
             <p>Total Chatbots</p>
             <h2>{totalChatbots}</h2>
@@ -125,8 +131,13 @@ function Dashboard() {
           </div>
 
           <div className="stat-card">
-            <div className="stat-icon purple">
-              <FileText />
+            <div className="stat-card-top">
+              <div className="stat-icon blue">
+                <FileText size={20} />
+              </div>
+              <svg className="stat-sparkline" viewBox="0 0 80 28" fill="none">
+                <path d="M2 24C16 18 24 20 34 12C46 4 56 15 66 8C72 4 75 5 78 3" stroke="#3b82f6" strokeWidth="2.5" strokeLinecap="round" />
+              </svg>
             </div>
             <p>Documents</p>
             <h2>{documents.length}</h2>
@@ -134,8 +145,13 @@ function Dashboard() {
           </div>
 
           <div className="stat-card">
-            <div className="stat-icon blue">
-              <MessageSquare />
+            <div className="stat-card-top">
+              <div className="stat-icon green">
+                <MessageSquare size={20} />
+              </div>
+              <svg className="stat-sparkline" viewBox="0 0 80 28" fill="none">
+                <path d="M2 20C14 23 22 12 34 15C46 18 54 7 66 9C72 10 75 5 78 2" stroke="#10b981" strokeWidth="2.5" strokeLinecap="round" />
+              </svg>
             </div>
             <p>Conversations</p>
             <h2>{conversations.length}</h2>
@@ -143,8 +159,13 @@ function Dashboard() {
           </div>
 
           <div className="stat-card">
-            <div className="stat-icon green">
-              <Activity />
+            <div className="stat-card-top">
+              <div className="stat-icon amber">
+                <Activity size={20} />
+              </div>
+              <svg className="stat-sparkline" viewBox="0 0 80 28" fill="none">
+                <path d="M2 22C15 16 26 19 38 11C49 4 58 12 68 7C73 5 76 4 78 2" stroke="#f59e0b" strokeWidth="2.5" strokeLinecap="round" />
+              </svg>
             </div>
             <p>AI Status</p>
             <h2>Ready</h2>
@@ -163,7 +184,9 @@ function Dashboard() {
                 <h3>Recent Conversations</h3>
                 <p>Your latest AI conversations</p>
               </div>
-              <MessageSquare />
+              <div className="section-heading-icon">
+                <MessageSquare size={18} />
+              </div>
             </div>
 
             {conversations.length === 0 ? (
@@ -181,9 +204,11 @@ function Dashboard() {
                     className="recent-item"
                     key={conversationId || index}
                   >
-                    <MessageSquare size={20} />
+                    <span className="recent-item-icon">
+                      <MessageSquare size={16} />
+                    </span>
 
-                    <span>
+                    <span className="recent-item-title">
                       {chat.title || "Untitled conversation"}
                     </span>
 
@@ -212,7 +237,9 @@ function Dashboard() {
                 <h3>Knowledge Sources</h3>
                 <p>Your uploaded documents</p>
               </div>
-              <FileText />
+              <div className="section-heading-icon">
+                <FileText size={18} />
+              </div>
             </div>
 
             {documents.length === 0 ? (
@@ -230,8 +257,10 @@ function Dashboard() {
                     className="recent-item"
                     key={documentId || index}
                   >
-                    <FileText size={20} />
-                    <span>
+                    <span className="recent-item-icon">
+                      <FileText size={16} />
+                    </span>
+                    <span className="recent-item-title">
                       {doc.filename || doc.name || "Document"}
                     </span>
                   </div>

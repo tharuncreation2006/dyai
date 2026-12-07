@@ -1,9 +1,7 @@
-
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
   Send,
-  Bot,
   User,
   Plus,
   MessageSquare,
@@ -14,6 +12,7 @@ import {
 } from "lucide-react";
 
 import api from "../services/api";
+import { BotAvatar } from "../components/BotAvatar";
 import "./Chat.css";
 
 function Chat() {
@@ -278,7 +277,7 @@ function Chat() {
             onClick={() => setSidebarOpen(false)}
             type="button"
           >
-            <X size={19} />
+            <X size={18} />
           </button>
         </div>
 
@@ -313,7 +312,7 @@ function Chat() {
                   }
                   type="button"
                 >
-                  <MessageSquare size={17} />
+                  <MessageSquare size={16} />
 
                   <span>
                     {item.title || "New conversation"}
@@ -326,7 +325,7 @@ function Chat() {
                     title="Rename conversation"
                     onClick={() => renameConversation(item)}
                   >
-                    <Pencil size={15} />
+                    <Pencil size={14} />
                   </button>
 
                   <button
@@ -334,7 +333,7 @@ function Chat() {
                     title="Delete conversation"
                     onClick={() => deleteConversation(item)}
                   >
-                    <Trash2 size={15} />
+                    <Trash2 size={14} />
                   </button>
                 </div>
               </div>
@@ -352,12 +351,12 @@ function Chat() {
             onClick={() => setSidebarOpen(!sidebarOpen)}
             type="button"
           >
-            <Menu size={21} />
+            <Menu size={20} />
           </button>
 
-          <Bot size={25} />
+          <BotAvatar size={42} />
 
-          <div>
+          <div className="chat-header-info">
             <h2>
               {botLoading
                 ? "Loading chatbot..."
@@ -365,8 +364,8 @@ function Chat() {
             </h2>
 
             <p>
-              {chatbot?.description ||
-                "Powered by your AI assistant"}
+              <span className="chat-online-dot" />
+              {chatbot?.description || "Powered by your AI assistant"}
             </p>
           </div>
         </header>
@@ -383,7 +382,7 @@ function Chat() {
             messages.length === 0 &&
             !error && (
               <div className="chat-welcome">
-                <Bot size={48} />
+                <BotAvatar size={72} />
                 <h2>
                   {chatbot?.name || "Start a conversation"}
                 </h2>
@@ -398,9 +397,9 @@ function Chat() {
             >
               <div className="message-icon">
                 {item.role === "user" ? (
-                  <User size={19} />
+                  <User size={18} />
                 ) : (
-                  <Bot size={19} />
+                  <BotAvatar size={34} />
                 )}
               </div>
 
@@ -449,7 +448,7 @@ function Chat() {
               !message.trim()
             }
           >
-            <Send size={19} />
+            <Send size={18} />
           </button>
         </form>
 

@@ -1,6 +1,5 @@
-
 import { useEffect, useState } from "react";
-import { Upload, FileText, Trash2, Database } from "lucide-react";
+import { Upload, FileText, Trash2, Database, UploadCloud, CheckCircle2 } from "lucide-react";
 import api from "../services/api";
 import "./KnowledgeBase.css";
 
@@ -108,10 +107,15 @@ function KnowledgeBase() {
   return (
     <div className="knowledge-page">
       <div className="knowledge-header">
-        <div>
-          <span className="knowledge-label">AI KNOWLEDGE</span>
-          <h1>Knowledge Base</h1>
-          <p>Upload documents to give your AI assistants knowledge.</p>
+        <div className="knowledge-title-group">
+          <div className="knowledge-header-icon">
+            <Database size={26} />
+          </div>
+          <div>
+            <span className="knowledge-label">AI KNOWLEDGE</span>
+            <h1>Knowledge Base</h1>
+            <p>Upload documents to give your AI assistants knowledge.</p>
+          </div>
         </div>
 
         <label className="upload-btn">
@@ -130,19 +134,58 @@ function KnowledgeBase() {
       {success && <div className="knowledge-success">{success}</div>}
       {error && <div className="knowledge-error">{error}</div>}
 
-      <div className="knowledge-stats">
-        <Database size={24} />
-        <div>
-          <h2>{documents.length}</h2>
-          <p>Uploaded documents</p>
-        </div>
+      <div className="knowledge-top-grid">
+        <label className="upload-dropzone">
+          <input
+            type="file"
+            accept=".txt,.pdf,.docx"
+            hidden
+            disabled={uploading}
+            onChange={handleUpload}
+          />
+          <div className="dropzone-icon">
+            <UploadCloud size={30} />
+          </div>
+          <h3>{uploading ? "Uploading document..." : "Choose files to upload"}</h3>
+          <span className="dropzone-cta">
+            {uploading ? "Please wait..." : "Choose Files"}
+          </span>
+          <p>Supported: PDF, DOCX, TXT</p>
+        </label>
+
+        <aside className="knowledge-tips-card">
+          <h3>Knowledge Tips</h3>
+          <ul>
+            <li>
+              <CheckCircle2 size={16} />
+              <span>Upload PDF, DOCX or TXT files</span>
+            </li>
+            <li>
+              <CheckCircle2 size={16} />
+              <span>Connect documents to your chatbots</span>
+            </li>
+            <li>
+              <CheckCircle2 size={16} />
+              <span>Get better answers with your content</span>
+            </li>
+          </ul>
+          <div className="knowledge-stats">
+            <Database size={20} />
+            <div>
+              <h2>{documents.length}</h2>
+              <p>Uploaded documents</p>
+            </div>
+          </div>
+        </aside>
       </div>
 
       <div className="document-section">
-        <h2>Your Documents</h2>
+        <div className="document-section-header">
+          <h2>Your Documents ({documents.length})</h2>
+        </div>
 
         {loading ? (
-          <p>Loading documents...</p>
+          <p className="documents-loading">Loading documents...</p>
         ) : documents.length === 0 ? (
           <div className="document-empty">
             <FileText size={42} />
@@ -150,32 +193,39 @@ function KnowledgeBase() {
             <p>Upload a TXT, PDF or DOCX document to get started.</p>
           </div>
         ) : (
-          documents.map((doc) => {
-            console.log("Document object:", doc);
-            console.log("Document ID:", doc.id, doc._id);
+          <div className="document-list">
+            {documents.map((doc) => {
+              console.log("Document object:", doc);
+              console.log("Document ID:", doc.id, doc._id);
 
-            const documentId = doc.id || doc._id || doc.document_id;
+              const documentId = doc.id || doc._id || doc.document_id;
 
-            return (
-              <div className="document-card" key={documentId}>
-                <FileText size={23} />
+              return (
+                <div className="document-card" key={documentId}>
+                  <div className="document-file-icon">
+                    <FileText size={20} />
+                  </div>
 
-                <div className="document-info">
-                  <h3>{doc.filename || doc.name || "Document"}</h3>
-                  <p>{doc.status || "Uploaded"}</p>
+                  <div className="document-info">
+                    <h3>{doc.filename || doc.name || "Document"}</h3>
+                  </div>
+
+                  <span className="document-status-pill">
+                    {doc.status || "Uploaded"}
+                  </span>
+
+                  <button
+                    className="delete-document-btn"
+                    onClick={() => handleDelete(documentId)}
+                    title="Delete document"
+                    disabled={!documentId || deletingId === documentId}
+                  >
+                    <Trash2 size={18} />
+                  </button>
                 </div>
-
-                <button
-                  className="delete-document-btn"
-                  onClick={() => handleDelete(documentId)}
-                  title="Delete document"
-                  disabled={!documentId || deletingId === documentId}
-                >
-                  <Trash2 size={18} />
-                </button>
-              </div>
-            );
-          })
+              );
+            })}
+          </div>
         )}
       </div>
     </div>
