@@ -39,6 +39,7 @@ function PublicChat() {
 
   const [visitorSubmitted, setVisitorSubmitted] = useState(false);
   const [visitorSaving, setVisitorSaving] = useState(false);
+  const [visitorId, setVisitorId] = useState(null);
 
   const messagesEndRef = useRef(null);
 
@@ -53,6 +54,17 @@ function PublicChat() {
       hour12: true
     });
   };
+
+  const [messageCount, setMessageCount] = useState(0);
+
+  const messageLimit = 3;
+  const limitReached = messageCount >= messageLimit;
+  // Start a fresh chat whenever the page is loaded or refreshed.
+  useEffect(() => {
+    setMessageCount(0);
+    setMessages([]);
+    setConversationId(null);
+  }, [publicId]);
 
   // Safe filename
   const getFileName = (extension) => {
@@ -100,20 +112,58 @@ function PublicChat() {
     });
   }, [messages, sending]);
 
+  // Create a unique storage key for this chatbot and visitor.
+const getConversationStorageKey = () => {
+    return `chat_limit_${publicId}_${visitor.email.trim().toLowerCase()}`;
+  };
+
+  // Load the number of conversations already started.
+  const loadConversationCount = () => {
+    try {
+      const key = getConversationStorageKey();
+      return Number(localStorage.getItem(key) || 0);
+    } catch {
+      return 0;
+    }
+  };
+
+  // Save the updated conversation count.
+  const saveConversationCount = (count) => {
+    try {
+      const key = getConversationStorageKey();
+      localStorage.setItem(key, String(count));
+    } catch (error) {
+      console.error("Unable to save conversation count:", error);
+    }
+  };
+
   // Save visitor details
   const handleVisitorSubmit = async (e) => {
     e.preventDefault();
 
     if (visitorSaving) return;
 
+    const visitorData = {
+      name: visitor.name.trim(),
+      email: visitor.email.trim().toLowerCase(),
+      mobile: visitor.mobile.trim(),
+    };
+
     try {
       setVisitorSaving(true);
       setError("");
 
-      await api.post(
+      const response = await api.post(
         `/api/public/${publicId}/visitors`,
-        visitor
+        visitorData
       );
+
+      setVisitorId(response.data.visitor_id || null);
+      setVisitor(visitorData);
+
+      setMessageCount(0);
+      setConversationId(null);
+      setMessages([]);
 
       setVisitorSubmitted(true);
     } catch (err) {
@@ -135,22 +185,10 @@ function PublicChat() {
 
     const question = input.trim();
 
-    if (!question || sending) return;
-
-    setInput("");
-    setError("");
-
-    // Save user message with timestamp
-    setMessages((previous) => [
-      ...previous,
-      {
-        role: "user",
-        content: question,
-        createdAt: new Date().toISOString()
-      }
-    ]);
+    if (!question || sending || limitReached) return;
 
     setSending(true);
+    setError("");
 
     try {
       const response = await api.post(
@@ -158,21 +196,29 @@ function PublicChat() {
         {
           message: question,
           conversation_id: conversationId,
-          use_documents: true
+          use_documents: true,
         }
       );
 
+      setMessageCount((previous) => previous + 1);
+
       setConversationId(response.data.conversation_id);
 
-      // Save AI response with timestamp
       setMessages((previous) => [
         ...previous,
         {
+          role: "user",
+          content: question,
+          createdAt: new Date().toISOString(),
+        },
+        {
           role: "assistant",
           content: response.data.answer,
-          createdAt: new Date().toISOString()
-        }
+          createdAt: new Date().toISOString(),
+        },
       ]);
+
+      setInput("");
     } catch (err) {
       const detail = err.response?.data?.detail;
 
@@ -184,15 +230,6 @@ function PublicChat() {
     } finally {
       setSending(false);
     }
-  };
-
-  // Common transcript details
-  const getTranscriptInfo = () => {
-    return {
-      exportDate: formatDateTime(new Date()),
-      assistant: chatbot.name,
-      totalMessages: messages.length
-    };
   };
 
   // EXPORT AS PDF
@@ -480,14 +517,16 @@ function PublicChat() {
 
             <input
               type="text"
-              placeholder="Your Name"
+              placeholder="Full Name"
               value={visitor.name}
               onChange={(e) =>
-                setVisitor({
-                  ...visitor,
-                  name: e.target.value
-                })
+                setVisitor((previous) => ({
+                  ...previous,
+                  name: e.target.value,
+                }))
               }
+              minLength={2}
+              maxLength={100}
               required
             />
 
@@ -496,26 +535,30 @@ function PublicChat() {
               placeholder="Email Address"
               value={visitor.email}
               onChange={(e) =>
-                setVisitor({
-                  ...visitor,
-                  email: e.target.value
-                })
+                setVisitor((previous) => ({
+                  ...previous,
+                  email: e.target.value,
+                }))
               }
               required
             />
 
             <input
               type="tel"
+              inputMode="numeric"
               placeholder="Mobile Number"
               value={visitor.mobile}
-              onChange={(e) =>
-                setVisitor({
-                  ...visitor,
-                  mobile: e.target.value
-                })
-              }
+              onChange={(e) => {
+                const value = e.target.value.replace(/\D/g, "").slice(0, 10);
+
+                setVisitor((previous) => ({
+                  ...previous,
+                  mobile: value,
+                }));
+              }}
               pattern="[0-9]{10}"
               maxLength={10}
+              minLength={10}
               required
             />
 
@@ -648,24 +691,45 @@ function PublicChat() {
           </div>
         )}
 
+        
         <form
           className="public-chat-input-area"
           onSubmit={sendMessage}
         >
+        
+        
+
+        {limitReached && (
+          <div className="public-chat-error">
+            You have reached the maximum of 3 messages.
+            Thank you for chatting!
+          </div>
+        )}
+
+        
 
           <input
             type="text"
-            placeholder="Type your message..."
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            disabled={sending}
+            placeholder={
+              limitReached
+                ? "Message limit reached"
+                : "Type your message..."
+            }
+            disabled={sending || limitReached}
           />
 
+          
           <button
             type="submit"
-            disabled={!input.trim() || sending}
+            disabled={!input.trim() || sending || limitReached}
           >
-            {sending ? "Sending..." : "Send"}
+            {sending
+              ? "Sending..."
+              : limitReached
+                ? "Limit Reached"
+                : "Send"}
           </button>
 
         </form>

@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import api from "../services/api";
 import "./Dashboard.css";
+import PlatformIntro from "../components/PlatformIntro";
 
 function Dashboard() {
   const navigate = useNavigate();
@@ -101,6 +102,15 @@ function Dashboard() {
             Create Chatbot
           </button>
         </section>
+
+        <div className="dashboard-content">
+          <PlatformIntro />
+
+          {/* Keep your existing dashboard sections below */}
+          {/* Statistics */}
+          {/* Chatbot cards */}
+          {/* Recent conversations */}
+        </div>
 
         {/* Statistics */}
         <section className="stats-grid">

@@ -1,8 +1,4 @@
-"""Model-free document retrieval and extractive answering for the chatbot.
 
-This service uses only Python text processing (BM25-style keyword retrieval).
-It does not call Ollama, OpenAI, Gemini, embeddings, or any external AI API.
-"""
 import io
 import math
 import re
