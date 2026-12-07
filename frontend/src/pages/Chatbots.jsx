@@ -1,6 +1,7 @@
 
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { createPortal } from "react-dom";
 import {
   Plus, Search, Bot, Pencil, Trash2, X,
   Database, FileText, Save, MessageCircle, Share2, Copy
@@ -56,17 +57,21 @@ function Chatbots() {
     fetchChatbots();
   }, []);
 
-
   useEffect(() => {
-     if (!shareBot) return;
+    if (!shareBot) return;
 
-      const previousOverflow = document.body.style.overflow;
-      document.body.style.overflow = "hidden";
+    const previousOverflow = document.body.style.overflow;
 
-      return () => {
-        document.body.style.overflow = previousOverflow;
-      }
-    }, [shareBot]);
+    document.body.style.overflow = "hidden";
+    document.body.classList.add("modal-open");
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.body.classList.remove("modal-open");
+    };
+  }, [shareBot]);
+
+  
   const openCreate = () => {
     setEditingId(null);
     setForm(emptyForm);
@@ -226,12 +231,19 @@ function Chatbots() {
 
   // Open Share Modal
 const openShare = (bot) => {
+  if (!bot.public_id) {
+    alert("Please publish your chatbot before sharing.");
+    return;
+  }
+
   setShareBot(bot);
   setCopyMessage("");
 };
 
 // Generate public chatbot URL
 const getShareUrl = (bot) => {
+  if (!bot?.public_id) return "";
+
   return `${window.location.origin}/public/${bot.public_id}`;
 };
 
@@ -281,16 +293,19 @@ const handleUnpublish = async (chatbotId) => {
 
 // Copy public URL
 const copyShareLink = async () => {
-  if (!shareBot?.public_id) return;
+  const shareUrl = getShareUrl(shareBot);
 
- const shareUrl = getShareUrl(shareBot);
+  if (!shareUrl) {
+    setCopyMessage("Public link is unavailable. Publish the chatbot first.");
+    return;
+  }
 
   try {
-   await navigator.clipboard.writeText(shareUrl);
-   setCopyMessage("Link copied successfully!");
-  } catch (err) {
-      setCopyMessage("Unable to copy. Please copy the link manually.");
-   }
+    await navigator.clipboard.writeText(shareUrl);
+    setCopyMessage("Public chatbot link copied successfully!");
+  } catch (error) {
+    setCopyMessage("Copy failed. Please copy the link manually.");
+  }
 };
 
   const filteredChatbots = chatbots.filter((bot) =>
@@ -370,119 +385,165 @@ const copyShareLink = async () => {
                 <span>Language: {bot.language}</span>
               </div>
               
-              
               <div className="chatbot-actions">
-                 <button
-                    type="button"
-                    onClick={() => {
-                      console.log("Selected chatbot:", bot);
-                      console.log("Chatbot ID:", bot.id);
-                      navigate(`/chat/${bot.id}`);
-                   }}
-                   
-                 >
-                   <MessageCircle size={16} /> Chat
-                 </button>
-                 <button onClick={() => openEdit(bot)}>
-                    <Pencil size={16} /> Edit
-                 </button>
 
-                  <button onClick={() => openKnowledgeBase(bot)}>
-                   <Database size={16} /> Knowledge 
-                  </button>
+                {/* Chat */}
+                <button
+                  type="button"
+                  onClick={() => navigate(`/chat/${bot.id}`)}
+                >
+                  <MessageCircle size={16} />
+                  Chat
+                </button>
 
-                  {bot.status === "published" ? (
-                    <button
-                      type="button"
-                      className="unpublish-bot-btn"
-                      onClick={() => handleUnpublish(bot.id)}
-                    >
-                      Unpublish
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="publish-bot-btn"
-                      onClick={() => handlePublish(bot.id)}
-                    >
-                      Publish
-                    </button>
-                  )}
+                {/* Edit */}
+                <button
+                  type="button"
+                  onClick={() => openEdit(bot)}
+                >
+                  <Pencil size={16} />
+                  Edit
+                </button>
 
-                   <button
-                     className="delete-bot-btn"
-                      onClick={() => handleDelete(bot.id)}
-                   >
-                   <Trash2 size={16} /> Delete
-                  </button>
-                  {bot.status === "published" && bot.public_id && (
+                {/* Knowledge Base */}
+                <button
+                  type="button"
+                  onClick={() => openKnowledgeBase(bot)}
+                >
+                  <Database size={16} />
+                  Knowledge
+                </button>
+
+                {/* SHARE BUTTON */}
+                <button
+                  type="button"
+                  className="share-bot-btn"
+                  onClick={() => {
+                    console.log("Share button clicked:", bot);
+                    if (bot.public_id) {
+                      openShare(bot);
+                    } else {
+                      alert("Please publish this chatbot before sharing.");
+                    }
+                  }}
+                >
+                  <Share2 size={16} />
+                  Share
+                </button>
+
+                {/* Publish / Unpublish */}
+                {bot.status === "published" ? (
                   <button
                     type="button"
-                    onClick={() => openShare(bot)}
+                    className="unpublish-bot-btn"
+                    onClick={() => handleUnpublish(bot.id)}
                   >
-                    <Share2 size={16} /> Share
+                    Unpublish
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="publish-bot-btn"
+                    onClick={() => handlePublish(bot.id)}
+                  >
+                    Publish
                   </button>
                 )}
-                {/* Share Chatbot Modal */}
-               
-                {shareBot && (
-                  <div
-                    className="chatbot-modal-overlay"
-                    onClick={() => setShareBot(null)}
-                  >
-                    <div
-                      className="chatbot-modal share-modal"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <div className="modal-header">
-                        <div>
-                          <h2>Share Chatbot</h2>
-                          <p>Share {shareBot.name} with anyone.</p>
-                        </div>
 
-                        <button
-                          className="modal-close"
-                          onClick={() => setShareBot(null)}
-                        >
-                          <X size={21} />
-                        </button>
-                      </div>
+                {/* Delete */}
+                <button
+                  type="button"
+                  className="delete-bot-btn"
+                  onClick={() => handleDelete(bot.id)}
+                >
+                  <Trash2 size={16} />
+                  Delete
+                </button>
 
-                      <label>Public Chatbot Link</label>
-
-                      <div className="share-link-container">
-                        <input
-                          type="text"
-                          readOnly
-                          value={getShareUrl(shareBot)}
-                        />
-
-                        <button type="button" onClick={copyShareLink}>
-                          <Copy size={17} /> Copy
-                        </button>
-                      </div>
-
-                      <p className="share-copy-message">
-                         {copyMessage || "\u00A0"}
-                      </p>
-
-                      <div className="modal-actions">
-                        <button
-                          className="cancel-btn"
-                          onClick={() => setShareBot(null)}
-                        >
-                          Close
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-             </div>
+              </div>
+              
+              
             </div>
           ))}
+
+          {/* SHARE CHATBOT MODAL */}
+          {shareBot && createPortal(
+            <div
+              className="chatbot-modal-overlay"
+              onClick={() => setShareBot(null)}
+            >
+              <div
+                className="chatbot-modal share-modal"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="modal-header">
+                  <div>
+                    <h2>Share Your Chatbot</h2>
+                    <p>
+                      Share {shareBot.name} with anyone.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="modal-close"
+                    onClick={() => setShareBot(null)}
+                  >
+                    <X size={21} />
+                  </button>
+                </div>
+
+                <label>Public Chatbot Link</label>
+
+                <div className="share-link-container">
+                  <input
+                    type="text"
+                    readOnly
+                    value={getShareUrl(shareBot)}
+                    placeholder="Public link is not available"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={copyShareLink}
+                    disabled={!shareBot.public_id}
+                  >
+                    <Copy size={17} />
+                    Copy
+                  </button>
+                </div>
+
+                {!shareBot.public_id && (
+                  <p className="chatbot-error">
+                    This chatbot does not have a public ID. Publish it first.
+                  </p>
+                )}
+
+                {copyMessage && (
+                  <p className="share-copy-message">
+                    {copyMessage}
+                  </p>
+                )}
+
+                <div className="modal-actions">
+                  <button
+                    type="button"
+                    className="cancel-btn"
+                    onClick={() => setShareBot(null)}
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body
+          )}
+
+          
         </div>
       )}
 
+      
       {/* Create / Edit Modal */}
       {showModal && (
         <div
